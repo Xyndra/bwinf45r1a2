@@ -1,67 +1,62 @@
-use std::hash::Hash;
-use std::{collections::HashMap, fs, path::PathBuf};
+use std::time::Instant;
 
-mod lch_similarity;
-mod to_lch;
-use anyhow::Result;
-use image::ImageReader;
+use anyhow::{Context, Result, bail};
+use image::image_dimensions;
 
-use crate::lch_similarity::similarity_sets;
-
-#[derive(Debug, PartialEq)]
-struct Color([f32; 3]);
-impl Eq for Color {}
-impl Hash for Color {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.0[0].to_bits().hash(state);
-        self.0[1].to_bits().hash(state);
-        self.0[2].to_bits().hash(state);
-    }
-}
+use a2::flags::color::BinParams;
+use a2::flags::{self, Flag};
+use a2::gpu::Engine;
 
 fn main() -> Result<()> {
-    let flags: Vec<PathBuf> = fs::read_dir("./Flaggen_neu")?
-        .map(|entry| entry.unwrap().path())
-        .filter(|path| path.is_file())
-        .collect();
-    let mut colors: Vec<(String, HashMap<Color, usize>)> = vec![];
-    for flag in flags {
-        let img = ImageReader::open(&flag)?.decode()?.to_rgba8();
-        let mut color_set: HashMap<Color, usize> = HashMap::new();
-        fn add_or_inc(color: Color, color_set: &mut HashMap<Color, usize>) {
-            if color_set.contains_key(&color) {
-                *color_set.get_mut(&color).unwrap() += 1;
-            } else {
-                color_set.insert(color, 1);
-            }
-        }
-        to_lch::to_lch(img).iter().for_each(|c| {
-            add_or_inc(Color(*c), &mut color_set);
-        });
-        colors.push((flag.to_str().unwrap().to_string(), color_set));
-    }
-    let mut closeness: HashMap<String, Vec<(String, f32)>> = HashMap::new();
-    for (name, _) in &colors {
-        closeness.insert(name.clone(), vec![]);
+    let start = Instant::now();
+    let paths = flags::paths()?;
+    if paths.is_empty() {
+        bail!("no flag images found in {}", flags::FLAG_DIR);
     }
 
-    let color_iter = colors.iter();
-    for (i, (name, colorset)) in color_iter.enumerate() {
-        for (name2, colorset2) in &colors[i..] {
-            let similarity = similarity_sets(colorset, colorset2);
-            closeness
-                .get_mut(name)
-                .unwrap()
-                .push((name2.clone(), similarity));
-            closeness
-                .get_mut(name2)
-                .unwrap()
-                .push((name.clone(), similarity));
-        }
+    let (width, height) = image_dimensions(&paths[0])
+        .with_context(|| format!("failed to read dimensions of {}", paths[0].display()))?;
+    let engine = Engine::new(width, height, paths.len() as u32, BinParams::default())?;
+    let setup = start.elapsed().as_secs_f64();
+
+    let mut flags = Vec::with_capacity(paths.len());
+    for (index, path) in paths.iter().enumerate() {
+        let (name, image) = flags::load(path, (width, height))?;
+        let groups = engine
+            .process(&image, index as u32)
+            .with_context(|| format!("failed to process {name}"))?;
+
+        let summary = groups
+            .iter()
+            .take(4)
+            .map(|group| format!("{} ({:.1}%)", group.hex(), group.coverage * 100.0))
+            .collect::<Vec<_>>()
+            .join(", ");
+        println!(
+            "[{:>3}/{:>3}] {}: {}",
+            index + 1,
+            paths.len(),
+            name,
+            summary
+        );
+
+        flags.push(Flag { name, groups });
     }
-    for (_, others) in closeness.iter_mut() {
-        others.sort_unstable_by(|o1, o2| o1.1.total_cmp(&o2.1));
+
+    let shape_sums = engine
+        .compare_shape()
+        .context("failed to compare shapes on the GPU")?;
+    let pairs = flags::compare_all(&flags, &shape_sums, width, height)?;
+    if let Some(pair) = pairs.first() {
+        println!("{pair}");
     }
-    println!("Hello, world!");
+
+    println!(
+        "\nProcessed {} flags in {:.2}s. ({:.2}s setup)",
+        flags.len(),
+        start.elapsed().as_secs_f64(),
+        setup
+    );
+
     Ok(())
 }
