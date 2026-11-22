@@ -105,6 +105,27 @@ pub fn uniform_buffer<T: Pod>(
     buffer
 }
 
+pub fn opaque_bounds(image: &RgbaImage) -> (u32, u32, u32, u32) {
+    let (width, height) = image.dimensions();
+    let mut min_x = width;
+    let mut min_y = height;
+    let mut max_x = 0;
+    let mut max_y = 0;
+    for (x, y, pixel) in image.enumerate_pixels() {
+        if pixel[3] >= 128 {
+            min_x = min_x.min(x);
+            min_y = min_y.min(y);
+            max_x = max_x.max(x);
+            max_y = max_y.max(y);
+        }
+    }
+    if min_x > max_x {
+        (0, 0, width, height)
+    } else {
+        (min_x, min_y, max_x + 1, max_y + 1)
+    }
+}
+
 pub fn upload_rgba(queue: &wgpu::Queue, texture: &wgpu::Texture, image: &RgbaImage) {
     queue.write_texture(
         wgpu::TexelCopyTextureInfo {

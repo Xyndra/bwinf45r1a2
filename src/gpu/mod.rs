@@ -4,7 +4,7 @@ pub mod util;
 use anyhow::{Context, Result, bail};
 use image::RgbaImage;
 
-use crate::flags::color::{BinParams, ColorGroup};
+use crate::flags::color::{BinParams, ColorGroup, ROTATIONS};
 use crate::shaders::{BlurPass, ColorPass, ShapeComparePass, SobelPass};
 
 const BLUR_RADIUS: u32 = 16;
@@ -106,19 +106,31 @@ impl Engine {
             bail!("too many shape-comparison pairs for one dispatch");
         }
 
-        let sobel = SobelPass::new(&device, &queue, width, height);
+        let shape_size = width.min(height);
+        if shape_size == 0 {
+            bail!("shape canvas size must be non-zero");
+        }
+
+        let sobel = SobelPass::new(&device, &queue, width, height, shape_size);
         let blur = BlurPass::new(
             &device,
             &queue,
-            width,
-            height,
+            shape_size,
+            shape_size,
             layers,
             BLUR_RADIUS,
             &sobel.output.view,
         );
         let color = ColorPass::new(&device, &queue, width, height, bins, &sobel.input.view);
         let shape_compare = (layers >= 2).then(|| {
-            ShapeComparePass::new(&device, &queue, width, height, layers, &blur.edges.view)
+            ShapeComparePass::new(
+                &device,
+                &queue,
+                shape_size,
+                shape_size,
+                layers,
+                &blur.edges.view,
+            )
         });
 
         Ok(Self {
@@ -149,6 +161,7 @@ impl Engine {
         }
 
         self.sobel.upload(&self.queue, image);
+        self.color.set_bounds(&self.queue, image);
         self.blur.set_layer(&self.queue, layer);
 
         let mut encoder = self
@@ -172,7 +185,7 @@ impl Engine {
         self.color.read_groups(&self.device)
     }
 
-    pub fn compare_shape(&self) -> Result<Vec<u32>> {
+    pub fn compare_shape(&self) -> Result<Vec<[f32; ROTATIONS]>> {
         let Some(compare) = &self.shape_compare else {
             return Ok(Vec::new());
         };
@@ -193,7 +206,7 @@ impl Engine {
         compare.encode_readback(&mut encoder);
         self.queue.submit(Some(encoder.finish()));
 
-        compare.read_sums(&self.device)
+        compare.read_scores(&self.device)
     }
 }
 
