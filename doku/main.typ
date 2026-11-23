@@ -58,6 +58,7 @@ Dies hilft dabei, Blöcke von Farben und gestreifte Flaggen zu unterscheiden.
 = Umsetzung
 
 Der Großteil der Berechnungen läuft auf der GPU. Dies liegt daran, dass die GPU um einiges effizienter beim Verarbeiten von Bildern ist.
+Hierfür habe ich u. a. die `wgpu` Library verwendet. Auch zum Auslesen der Bilder habe ich eine Library verwendet.
 
 In der Ausgabe bedeutet eine Zeile wie die Folgende, das zwischen `Rumänien` und `Tschad` laut Algorithmus eine 98% Farbähnlichkeit und
 eine 100% Formähnlichkeit besteht.
@@ -75,7 +76,7 @@ Rumänien <- (0.98, 1.00) -> Tschad
 
 == KI Nutzung
 
-Für die GPU-Integration und zur Erklärung der Verwendeten Algorithmen aus dem Internet wurde DeepSeek v4.1 Flash benutzt.
+Für die GPU-Integration und zur Erklärung der verwendeten Algorithmen aus dem Internet wurde DeepSeek v4.1 Flash genutzt.
 
 = Beispiele
 
